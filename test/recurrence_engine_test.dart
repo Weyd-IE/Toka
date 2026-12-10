@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:household_chores/logic/recurrence_engine.dart';
-import 'package:household_chores/models/chore_task.dart';
+import 'package:toka/logic/recurrence_engine.dart';
+import 'package:toka/models/chore_task.dart';
 
 void main() {
   group('RecurrenceEngine.nextOccurrenceDate', () {

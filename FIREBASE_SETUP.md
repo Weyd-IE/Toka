@@ -10,7 +10,7 @@ This app runs completely on Firebase's **Spark (Free) Plan** with no Cloud Funct
 
 ## 2. Connect the Android App (`google-services.json`)
 1. In Firebase Console -> **Project Settings -> Your apps**, click **Add app -> Android**.
-2. Enter Android package name: `com.household.household_chores`
+2. Enter Android package name: `com.weydie.toka`
 3. Download `google-services.json` and place it at:
    `android/app/google-services.json`
 4. *(Recommended)* Run `flutterfire configure` (if using FlutterFire CLI) or update `lib/firebase_options.dart` with your project's API key / App ID / Project ID from `google-services.json`.

@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:household_chores/models/chore_task.dart';
-import 'package:household_chores/models/unlock_rule.dart';
+import 'package:toka/models/chore_task.dart';
+import 'package:toka/models/unlock_rule.dart';
 
 void main() {
   test('ALL/ANY_ONE vs ALL/EVERYONE completion tracking', () {

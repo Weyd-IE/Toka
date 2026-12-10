@@ -84,7 +84,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(household?.name ?? 'Household Chores'),
+        title: Text(household?.name ?? 'Toka'),
         actions: [
           if (me != null)
             Padding(

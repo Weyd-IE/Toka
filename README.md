@@ -1,4 +1,4 @@
-# household_chores
+# Toka
 
 A new Flutter project.
 

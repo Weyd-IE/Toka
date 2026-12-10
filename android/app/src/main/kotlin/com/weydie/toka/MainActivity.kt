@@ -1,4 +1,4 @@
-package com.household.household_chores
+package com.weydie.toka
 
 import io.flutter.embedding.android.FlutterActivity
 

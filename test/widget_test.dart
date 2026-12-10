@@ -2,15 +2,15 @@ import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:household_chores/models/activity_log.dart';
-import 'package:household_chores/models/chore_task.dart';
-import 'package:household_chores/models/household.dart';
-import 'package:household_chores/models/member.dart';
-import 'package:household_chores/models/unlock_rule.dart';
-import 'package:household_chores/providers/app_providers.dart';
-import 'package:household_chores/screens/home_shell.dart';
-import 'package:household_chores/screens/onboarding_screen.dart';
-import 'package:household_chores/services/task_service.dart';
+import 'package:toka/models/activity_log.dart';
+import 'package:toka/models/chore_task.dart';
+import 'package:toka/models/household.dart';
+import 'package:toka/models/member.dart';
+import 'package:toka/models/unlock_rule.dart';
+import 'package:toka/providers/app_providers.dart';
+import 'package:toka/screens/home_shell.dart';
+import 'package:toka/screens/onboarding_screen.dart';
+import 'package:toka/services/task_service.dart';
 
 class _FixedHouseholdNotifier extends ActiveHouseholdNotifier {
   final String _value;
