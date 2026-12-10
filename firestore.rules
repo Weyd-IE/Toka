@@ -1,0 +1,191 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function memberPath(householdId, uid) {
+      return /databases/$(database)/documents/households/$(householdId)/members/$(uid);
+    }
+
+    function householdPath(householdId) {
+      return /databases/$(database)/documents/households/$(householdId);
+    }
+
+    function isMember(householdId) {
+      return isSignedIn() && exists(memberPath(householdId, request.auth.uid));
+    }
+
+    function getMember(householdId) {
+      return get(memberPath(householdId, request.auth.uid)).data;
+    }
+
+    function isAdmin(householdId) {
+      return isMember(householdId) && getMember(householdId).role == 'ADMIN';
+    }
+
+    // Optional sideloaded app update banner config (managed in Firebase Console)
+    match /appConfig/{docId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // Invite code lookup index: allows get by exact code, blocks list enumeration
+    match /inviteCodes/{code} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn()
+        && request.resource.data.householdId is string
+        && (
+          getAfter(householdPath(request.resource.data.householdId)).data.createdBy == request.auth.uid
+          || isAdmin(request.resource.data.householdId)
+        );
+      allow update, delete: if isSignedIn() && isAdmin(resource.data.householdId);
+    }
+
+    match /households/{householdId} {
+      allow get, list: if isMember(householdId);
+      allow create: if isSignedIn()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.memberCount == 1
+        && request.resource.data.maxMembers is int
+        && request.resource.data.maxMembers >= 2
+        && request.resource.data.maxMembers <= 20;
+
+      allow update: if isAdmin(householdId)
+        // Atomic memberCount +1 when a new member creates their own member doc in the same batch
+        || (
+          isSignedIn()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount'])
+          && request.resource.data.memberCount == resource.data.memberCount + 1
+          && resource.data.memberCount < resource.data.maxMembers
+          && existsAfter(memberPath(householdId, request.auth.uid))
+        )
+        // Atomic memberCount -1 when a member deletes their own member doc in the same batch
+        || (
+          isMember(householdId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount'])
+          && request.resource.data.memberCount == resource.data.memberCount - 1
+          && !existsAfter(memberPath(householdId, request.auth.uid))
+        );
+
+      allow delete: if isAdmin(householdId);
+
+      match /members/{memberId} {
+        allow read: if isMember(householdId);
+
+        allow create: if isSignedIn()
+          && request.auth.uid == memberId
+          && request.resource.data.points == 0
+          && (
+            // Household creator becomes initial ADMIN
+            (
+              getAfter(householdPath(householdId)).data.createdBy == request.auth.uid
+              && request.resource.data.role == 'ADMIN'
+            )
+            // Joining member must supply matching inviteCode and stay under maxMembers
+            || (
+              request.resource.data.role == 'MEMBER'
+              && request.resource.data.joinCode == get(householdPath(householdId)).data.inviteCode
+              && get(householdPath(householdId)).data.memberCount < get(householdPath(householdId)).data.maxMembers
+              && getAfter(householdPath(householdId)).data.memberCount == get(householdPath(householdId)).data.memberCount + 1
+            )
+          );
+
+        allow update: if isAdmin(householdId)
+          || (
+            isMember(householdId)
+            && request.auth.uid == memberId
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['username'])
+          );
+
+        allow delete: if isAdmin(householdId) || (isMember(householdId) && request.auth.uid == memberId);
+      }
+
+      match /tasks/{taskId} {
+        allow read: if isMember(householdId);
+        allow create, delete: if isAdmin(householdId);
+
+        allow update: if isAdmin(householdId)
+          // Member completion (individual or ALL/ANY_ONE)
+          || (
+            isMember(householdId)
+            && (resource.data.strictness == 'FLEXIBLE' || request.time <= resource.data.deadlineAt)
+            && (
+              resource.data.assignedTo == request.auth.uid
+              || (resource.data.assignedTo == 'ALL' && resource.data.allMode == 'ANY_ONE')
+            )
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'completedBy', 'completedAt', 'completedLate', 'roundCompletions', 'extraCountToday'
+            ])
+            && request.resource.data.status in ['PENDING', 'COMPLETED']
+            && (
+              request.resource.data.status == 'PENDING'
+              || request.resource.data.completedBy == request.auth.uid
+            )
+          )
+          // Member completion (ALL/EVERYONE)
+          || (
+            isMember(householdId)
+            && (resource.data.strictness == 'FLEXIBLE' || request.time <= resource.data.deadlineAt)
+            && resource.data.assignedTo == 'ALL'
+            && resource.data.allMode == 'EVERYONE'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'completedByUids', 'roundCompletions', 'extraCountToday'
+            ])
+            && request.resource.data.completedByUids.hasAll(resource.data.completedByUids)
+            && request.auth.uid in request.resource.data.completedByUids
+          )
+          // Deterministic overdue / cycle rollover by any household member once deadline passes
+          || (
+            isMember(householdId)
+            && request.time > resource.data.deadlineAt
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'dueDateStr', 'deadlineAt', 'assignedTo', 'rotationIndex',
+              'completedBy', 'completedByUids', 'completedAt', 'completedLate',
+              'roundCompletions', 'extraCountToday'
+            ])
+            && request.resource.data.status in ['PENDING', 'MISSED']
+            && request.resource.data.deadlineAt >= resource.data.deadlineAt
+            && (
+              resource.data.status != 'PENDING'
+              || existsAfter(/databases/$(database)/documents/households/$(householdId)/activityLogs/$(taskId + '_' + resource.data.dueDateStr + '_MISSED'))
+            )
+          );
+      }
+
+      match /activityLogs/{logId} {
+        allow read: if isMember(householdId);
+
+        allow create: if isAdmin(householdId)
+          || (
+            isMember(householdId)
+            && request.resource.data.reason in ['COMPLETED', 'COMPLETED_LATE', 'COMPLETED_EXTRA']
+            && request.resource.data.actorUid == request.auth.uid
+          )
+          || (
+            isMember(householdId)
+            && request.resource.data.reason == 'MISSED_DEADLINE'
+            && logId == request.resource.data.taskId + '_' + request.resource.data.dueDateStr + '_MISSED'
+            && get(/databases/$(database)/documents/households/$(householdId)/tasks/$(request.resource.data.taskId)).data.deadlineAt < request.time
+          );
+
+        // Overdue records are read-only for members; Admins can resolve/excuse without deleting
+        allow update: if isAdmin(householdId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'resolution', 'resolvedBy', 'resolvedAt', 'adminNote'
+          ])
+          && request.resource.data.resolution in ['UNRESOLVED', 'EXCUSED', 'COMPLETED_LATE'];
+
+        allow delete: if false;
+      }
+
+      match /unlockRules/{ruleId} {
+        allow read: if isMember(householdId);
+        allow create, update, delete: if isAdmin(householdId);
+      }
+    }
+  }
+}
