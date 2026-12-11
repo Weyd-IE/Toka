@@ -1,4 +1,40 @@
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (Summary)
+// ===============================================================
+// - /appConfig/{docId}: read-only app update banner config
+// - /inviteCodes/{code}: { householdId: string, autoDeleteAt: optional timestamp|null } (get for signed-in, admin-scoped list)
+// - /households/{householdId}:
+//     name, inviteCode, createdBy, enablePoints, timezone,
+//     maxMembers (int 2..20), memberCount (int), createdAt,
+//     allowMembersCreateEvents (optional bool, default true),
+//     deleting (optional bool, default false), deletingBy, deletingAt,
+//     emptySince (optional timestamp|null), autoDeleteAt (optional timestamp|null)
+// - /households/{householdId}/members/{memberId}:
+//     username, role ('ADMIN'|'MEMBER'), points, joinCode, joinedAt
+// - /households/{householdId}/tasks/{taskId}:
+//     title, assignedTo (uid|'ALL'|'UNASSIGNED'), allMode, strictness,
+//     status, dueDateStr, deadlineAt, completedBy, completedByUids,
+//     completedAt, completedLate, roundCompletions, extraCountToday, ...
+// - /households/{householdId}/activityLogs/{logId}:
+//     taskId, taskTitle, targetUid, actorUid, dueDateStr, reason,
+//     resolution, resolvedBy, resolvedAt, adminNote, pointsDelta, timestamp
+// - /households/{householdId}/unlockRules/{ruleId}: admin-managed rules
+// - /households/{householdId}/calendarEvents/{eventId}:
+//     title (string 1..200), description (string <=2000),
+//     startAt (timestamp), endAt (timestamp >= startAt), isAllDay (bool),
+//     category (string <=60), colorHex (int|null), location (string <=300),
+//     notes (string <=2000), participantUids (list <=25),
+//     attendance (map uid -> 'GOING'|'MAYBE'|'DECLINED', <=25),
+//     recurrence ('NONE'|'DAILY'|'WEEKLY'|'MONTHLY'|'YEARLY'),
+//     recurrenceUntil (timestamp|null), reminderMinutesBefore (int|null),
+//     visibility ('GROUP'|'SELECTED'|'PRIVATE'),
+//     editPermission ('ADMINS_ONLY'|'CREATOR_AND_ADMINS'|'ALL_MEMBERS'),
+//     createdBy (string, immutable), createdAt (timestamp, immutable),
+//     updatedAt (timestamp)
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -26,23 +62,105 @@ service cloud.firestore {
       return isMember(householdId) && getMember(householdId).role == 'ADMIN';
     }
 
+    function isHouseholdDeleting(householdId) {
+      return get(householdPath(householdId)).data.get('deleting', false) == true;
+    }
+
+    function isHouseholdNotDeleting(householdId) {
+      return get(householdPath(householdId)).data.get('deleting', false) == false;
+    }
+
+    function isHouseholdDataExpired(data) {
+      return data.get('autoDeleteAt', null) != null && data.autoDeleteAt <= request.time;
+    }
+
+    function isHouseholdExpired(householdId) {
+      return isHouseholdDataExpired(get(householdPath(householdId)).data);
+    }
+
+    function canReadCalendarEvent(householdId) {
+      return isMember(householdId)
+        && (
+          resource.data.visibility == 'GROUP'
+          || resource.data.createdBy == request.auth.uid
+          || (
+            resource.data.visibility == 'SELECTED'
+            && (isAdmin(householdId) || request.auth.uid in resource.data.participantUids)
+          )
+        );
+    }
+
+    function isValidCalendarEvent(data) {
+      return data.keys().hasOnly([
+          'title', 'description', 'startAt', 'endAt', 'isAllDay',
+          'category', 'colorHex', 'location', 'notes',
+          'participantUids', 'attendance', 'recurrence', 'recurrenceUntil',
+          'reminderMinutesBefore', 'visibility', 'editPermission',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string
+        && data.title.size() > 0
+        && data.title.size() <= 200
+        && data.startAt is timestamp
+        && data.endAt is timestamp
+        && data.endAt >= data.startAt
+        && data.visibility in ['GROUP', 'SELECTED', 'PRIVATE']
+        && data.editPermission in ['ADMINS_ONLY', 'CREATOR_AND_ADMINS', 'ALL_MEMBERS']
+        && data.createdBy is string
+        && data.createdBy.size() > 0
+        && data.createdBy.size() <= 128
+        && (!('description' in data) || (data.description is string && data.description.size() <= 2000))
+        && (!('isAllDay' in data) || data.isAllDay is bool)
+        && (!('category' in data) || (data.category is string && data.category.size() <= 60))
+        && (!('colorHex' in data) || data.colorHex == null || data.colorHex is int)
+        && (!('location' in data) || (data.location is string && data.location.size() <= 300))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000))
+        && (!('participantUids' in data) || (data.participantUids is list && data.participantUids.size() <= 25))
+        && (!('attendance' in data) || (data.attendance is map && data.attendance.size() <= 25))
+        && (!('recurrence' in data) || data.recurrence in ['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'])
+        && (!('recurrenceUntil' in data) || data.recurrenceUntil == null || data.recurrenceUntil is timestamp)
+        && (!('reminderMinutesBefore' in data) || data.reminderMinutesBefore == null || (data.reminderMinutesBefore is int && data.reminderMinutesBefore >= 0 && data.reminderMinutesBefore <= 525600))
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
     // Optional sideloaded app update banner config (managed in Firebase Console)
     match /appConfig/{docId} {
       allow read: if isSignedIn();
       allow write: if false;
     }
 
-    // Invite code lookup index: allows get by exact code, blocks list enumeration
+    // Invite code lookup index: allows get by exact code, admin-scoped list by householdId
     match /inviteCodes/{code} {
       allow get: if isSignedIn();
-      allow list: if false;
+      allow list: if isSignedIn() && isAdmin(resource.data.householdId);
       allow create: if isSignedIn()
         && request.resource.data.householdId is string
         && (
           getAfter(householdPath(request.resource.data.householdId)).data.createdBy == request.auth.uid
           || isAdmin(request.resource.data.householdId)
         );
-      allow update, delete: if isSignedIn() && isAdmin(resource.data.householdId);
+      allow update: if (
+          isSignedIn() && isAdmin(resource.data.householdId)
+        )
+        // Last member leaving sets autoDeleteAt on the inviteCode in the same batch as memberCount -> 0
+        || (
+          isMember(resource.data.householdId)
+          && !existsAfter(memberPath(resource.data.householdId, request.auth.uid))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['autoDeleteAt'])
+          && request.resource.data.autoDeleteAt is timestamp
+          && request.resource.data.autoDeleteAt > request.time
+          && request.resource.data.autoDeleteAt <= request.time + duration.value(4, 'd')
+          && getAfter(householdPath(resource.data.householdId)).data.memberCount == 0
+        )
+        // Joining user clears autoDeleteAt in the same batch as creating their member doc
+        || (
+          isSignedIn()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['autoDeleteAt'])
+          && request.resource.data.autoDeleteAt == null
+          && existsAfter(memberPath(resource.data.householdId, request.auth.uid))
+        );
+      allow delete: if isSignedIn() && isAdmin(resource.data.householdId);
     }
 
     match /households/{householdId} {
@@ -52,13 +170,32 @@ service cloud.firestore {
         && request.resource.data.memberCount == 1
         && request.resource.data.maxMembers is int
         && request.resource.data.maxMembers >= 2
-        && request.resource.data.maxMembers <= 20;
+        && request.resource.data.maxMembers <= 20
+        && (!('allowMembersCreateEvents' in request.resource.data) || request.resource.data.allowMembersCreateEvents is bool)
+        && request.resource.data.get('deleting', false) == false
+        && request.resource.data.get('emptySince', null) == null
+        && request.resource.data.get('autoDeleteAt', null) == null;
 
-      allow update: if isAdmin(householdId)
-        // Atomic memberCount +1 when a new member creates their own member doc in the same batch
+      allow update: if (
+          isAdmin(householdId)
+          && (!('allowMembersCreateEvents' in request.resource.data) || request.resource.data.allowMembersCreateEvents is bool)
+          && (!('deleting' in request.resource.data) || request.resource.data.deleting is bool)
+          && (!('emptySince' in request.resource.data) || request.resource.data.emptySince == null || request.resource.data.emptySince is timestamp)
+          && (!('autoDeleteAt' in request.resource.data) || request.resource.data.autoDeleteAt == null || request.resource.data.autoDeleteAt is timestamp)
+        )
+        // Atomic memberCount +1 when a new member creates their own member doc in the same batch (blocked while deleting or expired)
         || (
           isSignedIn()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount'])
+          && resource.data.get('deleting', false) == false
+          && !isHouseholdDataExpired(resource.data)
+          && (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount'])
+            || (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount', 'emptySince', 'autoDeleteAt'])
+              && request.resource.data.get('emptySince', null) == null
+              && request.resource.data.get('autoDeleteAt', null) == null
+            )
+          )
           && request.resource.data.memberCount == resource.data.memberCount + 1
           && resource.data.memberCount < resource.data.maxMembers
           && existsAfter(memberPath(householdId, request.auth.uid))
@@ -66,9 +203,23 @@ service cloud.firestore {
         // Atomic memberCount -1 when a member deletes their own member doc in the same batch
         || (
           isMember(householdId)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount'])
           && request.resource.data.memberCount == resource.data.memberCount - 1
+          && request.resource.data.memberCount >= 0
           && !existsAfter(memberPath(householdId, request.auth.uid))
+          && (
+            (
+              request.resource.data.memberCount > 0
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount'])
+            )
+            || (
+              request.resource.data.memberCount == 0
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount', 'emptySince', 'autoDeleteAt'])
+              && (!('emptySince' in request.resource.data) || request.resource.data.emptySince == null || request.resource.data.emptySince is timestamp)
+              && request.resource.data.autoDeleteAt is timestamp
+              && request.resource.data.autoDeleteAt > request.time
+              && request.resource.data.autoDeleteAt <= request.time + duration.value(4, 'd')
+            )
+          )
         );
 
       allow delete: if isAdmin(householdId);
@@ -85,9 +236,11 @@ service cloud.firestore {
               getAfter(householdPath(householdId)).data.createdBy == request.auth.uid
               && request.resource.data.role == 'ADMIN'
             )
-            // Joining member must supply matching inviteCode and stay under maxMembers
+            // Joining member must supply matching inviteCode, household must not be deleting or expired, and stay under maxMembers
             || (
               request.resource.data.role == 'MEMBER'
+              && isHouseholdNotDeleting(householdId)
+              && !isHouseholdExpired(householdId)
               && request.resource.data.joinCode == get(householdPath(householdId)).data.inviteCode
               && get(householdPath(householdId)).data.memberCount < get(householdPath(householdId)).data.maxMembers
               && getAfter(householdPath(householdId)).data.memberCount == get(householdPath(householdId)).data.memberCount + 1
@@ -153,6 +306,14 @@ service cloud.firestore {
               resource.data.status != 'PENDING'
               || existsAfter(/databases/$(database)/documents/households/$(householdId)/activityLogs/$(taskId + '_' + resource.data.dueDateStr + '_MISSED'))
             )
+          )
+          // Member unassigning their own individual task in the same batch as leaving the household
+          || (
+            isMember(householdId)
+            && !existsAfter(memberPath(householdId, request.auth.uid))
+            && resource.data.assignedTo == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assignedTo'])
+            && request.resource.data.assignedTo == 'UNASSIGNED'
           );
       }
 
@@ -179,12 +340,64 @@ service cloud.firestore {
           ])
           && request.resource.data.resolution in ['UNRESOLVED', 'EXCUSED', 'COMPLETED_LATE'];
 
-        allow delete: if false;
+        // Only allow deleting activityLogs during an admin-initiated household deletion
+        allow delete: if isAdmin(householdId) && isHouseholdDeleting(householdId);
       }
 
       match /unlockRules/{ruleId} {
         allow read: if isMember(householdId);
         allow create, update, delete: if isAdmin(householdId);
+      }
+
+      match /calendarEvents/{eventId} {
+        allow get, list: if canReadCalendarEvent(householdId)
+          || (isAdmin(householdId) && isHouseholdDeleting(householdId));
+
+        allow create: if isMember(householdId)
+          && isHouseholdNotDeleting(householdId)
+          && isValidCalendarEvent(request.resource.data)
+          && request.resource.data.createdBy == request.auth.uid
+          && (
+            isAdmin(householdId)
+            || request.resource.data.visibility == 'PRIVATE'
+            || get(householdPath(householdId)).data.get('allowMembersCreateEvents', true) == true
+          );
+
+        allow update: if request.resource.data.createdBy == resource.data.createdBy
+          && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
+          && (
+            // Full event edit by authorized editor
+            (
+              isValidCalendarEvent(request.resource.data)
+              && (request.resource.data.visibility != 'PRIVATE' || resource.data.createdBy == request.auth.uid)
+              && (
+                (isAdmin(householdId) && resource.data.visibility != 'PRIVATE')
+                || (isMember(householdId) && resource.data.createdBy == request.auth.uid)
+                || (
+                  isMember(householdId)
+                  && resource.data.visibility != 'PRIVATE'
+                  && resource.data.editPermission == 'ALL_MEMBERS'
+                  && (resource.data.visibility == 'GROUP' || request.auth.uid in resource.data.participantUids)
+                )
+              )
+            )
+            // Attendance-only RSVP update by any member who can read the event
+            || (
+              canReadCalendarEvent(householdId)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['attendance', 'updatedAt'])
+              && request.resource.data.attendance is map
+              && request.resource.data.attendance.size() <= 25
+              && request.resource.data.attendance.diff(resource.data.get('attendance', {})).affectedKeys().hasOnly([request.auth.uid])
+              && request.resource.data.attendance[request.auth.uid] in ['GOING', 'MAYBE', 'DECLINED']
+              && (!('updatedAt' in request.resource.data) || request.resource.data.updatedAt is timestamp)
+            )
+          );
+
+        allow delete: if (
+            isAdmin(householdId)
+            && (resource.data.visibility != 'PRIVATE' || isHouseholdDeleting(householdId))
+          )
+          || (isMember(householdId) && resource.data.createdBy == request.auth.uid);
       }
     }
   }

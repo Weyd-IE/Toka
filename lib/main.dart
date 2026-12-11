@@ -6,6 +6,8 @@ import 'providers/app_providers.dart';
 import 'screens/home_shell.dart';
 import 'screens/onboarding_screen.dart';
 import 'services/background_sync_service.dart';
+import 'theme/toka_theme.dart';
+import 'widgets/toka_widgets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -35,10 +37,7 @@ class HouseholdChoresApp extends ConsumerWidget {
     return MaterialApp(
       title: 'Toka',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorSchemeSeed: Colors.teal,
-        useMaterial3: true,
-      ),
+      theme: TokaTheme.light(),
       home: firebaseInitError != null
           ? _FirebaseSetupNeededScreen(error: firebaseInitError!)
           : const _RootGate(),
@@ -65,26 +64,84 @@ class _RootGateState extends ConsumerState<_RootGate> {
   @override
   Widget build(BuildContext context) {
     final uidAsync = ref.watch(currentUidProvider);
+    final loaded = ref.watch(activeHouseholdLoadedProvider);
     final householdId = ref.watch(activeHouseholdIdProvider);
 
     return uidAsync.when(
-      loading: () => const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      ),
+      loading: () => const _SplashLoadingScreen(),
       error: (err, _) => Scaffold(
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text('Auth error: $err'),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const TokaLogo(size: 64),
+                const SizedBox(height: 16),
+                Text(
+                  'Could not sign in',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '$err',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () => ref.invalidate(currentUidProvider),
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Try Again'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
       data: (uid) {
+        if (!loaded) {
+          return const _SplashLoadingScreen();
+        }
         if (householdId == null || householdId.isEmpty) {
           return const OnboardingScreen();
         }
-        return HomeShell(myUid: uid);
+        // Key by householdId so switching/recreating a group always mounts a
+        // clean HomeShell without stale state from a previous household.
+        return HomeShell(
+          key: ValueKey(householdId),
+          myUid: uid,
+        );
       },
+    );
+  }
+}
+
+class _SplashLoadingScreen extends StatelessWidget {
+  const _SplashLoadingScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const TokaLogo(size: 72),
+            const SizedBox(height: 18),
+            Text(
+              'Toka',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 16),
+            const SizedBox(
+              width: 26,
+              height: 26,
+              child: CircularProgressIndicator(strokeWidth: 2.8),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -104,7 +161,7 @@ class _FirebaseSetupNeededScreen extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.cloud_off, size: 56),
+                const TokaLogo(size: 64),
                 const SizedBox(height: 16),
                 Text(
                   'Firebase Configuration Needed',
@@ -113,7 +170,7 @@ class _FirebaseSetupNeededScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'Add android/app/google-services.json from your Firebase Spark '
+                  'Add android/app/google-services.json from your Firebase '
                   'project (see FIREBASE_SETUP.md) and rebuild.',
                   textAlign: TextAlign.center,
                 ),

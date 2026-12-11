@@ -7,6 +7,14 @@
         { "fieldPath": "assignedTo", "order": "ASCENDING" },
         { "fieldPath": "dueDateStr", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "calendarEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "visibility", "order": "ASCENDING" },
+        { "fieldPath": "participantUids", "arrayConfig": "CONTAINS" }
+      ]
     }
   ],
   "fieldOverrides": []

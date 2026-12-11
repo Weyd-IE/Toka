@@ -98,4 +98,37 @@ void main() {
     );
     expect(rule.isUnlocked([doneDishes], 'kid1', const ['mom', 'kid1']), isTrue);
   });
+
+  test('UnlockRule supports Everyone or a checklist of multiple targetUids', () {
+    const multiRule = UnlockRule(
+      id: 'r2',
+      title: 'TV Time',
+      lockedMessage: 'Finish chores first',
+      unlockedMessage: 'Enjoy TV!',
+      targetUid: 'kid1',
+      targetUids: ['kid1', 'kid2'],
+      requiredTaskIds: ['t1'],
+    );
+    expect(multiRule.isForEveryone, isFalse);
+    expect(multiRule.appliesTo('kid1'), isTrue);
+    expect(multiRule.appliesTo('kid2'), isTrue);
+    expect(multiRule.appliesTo('mom'), isFalse);
+
+    final roundTripped = UnlockRule.fromMap('r2', multiRule.toMap());
+    expect(roundTripped.effectiveTargetUids, ['kid1', 'kid2']);
+    expect(roundTripped.appliesTo('kid2'), isTrue);
+    expect(roundTripped.appliesTo('mom'), isFalse);
+
+    const allRule = UnlockRule(
+      id: 'r3',
+      title: 'Dessert',
+      lockedMessage: 'Clean up',
+      unlockedMessage: 'Dessert time!',
+      targetUid: ChoreTask.assignAll,
+      requiredTaskIds: ['t1'],
+    );
+    expect(allRule.isForEveryone, isTrue);
+    expect(allRule.appliesTo('mom'), isTrue);
+    expect(allRule.appliesTo('kid2'), isTrue);
+  });
 }

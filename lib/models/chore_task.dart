@@ -76,6 +76,21 @@ enum TaskStatus {
       );
 }
 
+enum TaskPriority {
+  low('LOW', 'Low'),
+  normal('NORMAL', 'Normal'),
+  high('HIGH', 'High');
+
+  final String value;
+  final String label;
+  const TaskPriority(this.value, this.label);
+
+  static TaskPriority fromString(String? raw) => TaskPriority.values.firstWhere(
+        (e) => e.value == raw,
+        orElse: () => TaskPriority.normal,
+      );
+}
+
 enum RotationMode {
   none('NONE', 'No Rotation'),
   eachOccurrence('ROTATE_EACH_OCCURRENCE', 'Rotate Each Occurrence'),
@@ -157,6 +172,8 @@ class ChoreTask {
 
   final int rewardPoints;
   final int penaltyPoints;
+  final TaskPriority priority;
+  final String category;
   final TaskStatus status;
   final String? completedBy;
   final List<String> completedByUids;
@@ -191,6 +208,8 @@ class ChoreTask {
     this.weekdayAssignees = const {},
     this.rewardPoints = 10,
     this.penaltyPoints = 15,
+    this.priority = TaskPriority.normal,
+    this.category = 'General',
     this.status = TaskStatus.pending,
     this.completedBy,
     this.completedByUids = const [],
@@ -292,6 +311,8 @@ class ChoreTask {
       weekdayAssignees: parsedWeekdays,
       rewardPoints: (data['rewardPoints'] as num?)?.toInt() ?? 10,
       penaltyPoints: (data['penaltyPoints'] as num?)?.toInt() ?? 15,
+      priority: TaskPriority.fromString(data['priority'] as String?),
+      category: (data['category'] as String?) ?? 'General',
       status: TaskStatus.fromString(data['status'] as String?),
       completedBy: data['completedBy'] as String?,
       completedByUids: (data['completedByUids'] as List<dynamic>? ?? const [])
@@ -330,6 +351,8 @@ class ChoreTask {
             weekdayAssignees.map((k, v) => MapEntry(k.toString(), v)),
         'rewardPoints': rewardPoints,
         'penaltyPoints': penaltyPoints,
+        'priority': priority.value,
+        'category': category,
         'status': status.value,
         'completedBy': completedBy,
         'completedByUids': completedByUids,

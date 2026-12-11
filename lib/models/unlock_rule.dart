@@ -5,7 +5,13 @@ class UnlockRule {
   final String title;
   final String lockedMessage;
   final String unlockedMessage;
+
+  /// Legacy single-target field (`'ALL'` or a single member UID).
   final String targetUid;
+
+  /// Multi-member target list. Empty (with `targetUid == 'ALL'`) means Everyone.
+  final List<String> targetUids;
+
   final List<String> requiredTaskIds;
 
   const UnlockRule({
@@ -14,11 +20,26 @@ class UnlockRule {
     required this.lockedMessage,
     required this.unlockedMessage,
     required this.targetUid,
+    this.targetUids = const [],
     required this.requiredTaskIds,
   });
 
-  bool appliesTo(String uid) =>
-      targetUid == ChoreTask.assignAll || targetUid == uid;
+  bool get isForEveryone =>
+      targetUids.isEmpty && targetUid == ChoreTask.assignAll;
+
+  List<String> get effectiveTargetUids {
+    if (isForEveryone) return const [];
+    if (targetUids.isNotEmpty) return targetUids;
+    if (targetUid.isNotEmpty && targetUid != ChoreTask.assignAll) {
+      return [targetUid];
+    }
+    return const [];
+  }
+
+  bool appliesTo(String uid) {
+    if (isForEveryone) return true;
+    return effectiveTargetUids.contains(uid);
+  }
 
   List<ChoreTask> remainingTasks(
     List<ChoreTask> allTasks,
@@ -47,13 +68,19 @@ class UnlockRule {
   }
 
   factory UnlockRule.fromMap(String id, Map<String, dynamic> data) {
+    final rawTargetUid = (data['targetUid'] as String?) ?? ChoreTask.assignAll;
+    final rawList = (data['targetUids'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .toList();
     return UnlockRule(
       id: id,
       title: (data['title'] as String?) ?? 'Privilege',
       lockedMessage: (data['lockedMessage'] as String?) ??
           'Complete required chores to unlock',
       unlockedMessage: (data['unlockedMessage'] as String?) ?? 'Unlocked!',
-      targetUid: (data['targetUid'] as String?) ?? ChoreTask.assignAll,
+      targetUid: rawList.isEmpty ? rawTargetUid : rawList.first,
+      targetUids: rawList,
       requiredTaskIds: (data['requiredTaskIds'] as List<dynamic>? ?? const [])
           .map((e) => e.toString())
           .toList(),
@@ -64,7 +91,8 @@ class UnlockRule {
         'title': title,
         'lockedMessage': lockedMessage,
         'unlockedMessage': unlockedMessage,
-        'targetUid': targetUid,
+        'targetUid': isForEveryone ? ChoreTask.assignAll : effectiveTargetUids.first,
+        'targetUids': isForEveryone ? <String>[] : effectiveTargetUids,
         'requiredTaskIds': requiredTaskIds,
       };
 }

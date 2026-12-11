@@ -13,6 +13,8 @@ const {
   updateDoc,
   deleteDoc,
   collection,
+  query,
+  where,
   writeBatch,
   Timestamp,
   serverTimestamp,
@@ -89,6 +91,69 @@ describe('Invite codes & membership', () => {
     const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
     await assertSucceeds(getDoc(doc(outsiderDb, 'inviteCodes', INVITE_CODE)));
     await assertFails(getDocs(collection(outsiderDb, 'inviteCodes')));
+  });
+
+  test('admin can list inviteCodes scoped to their householdId; non-admin and outsider cannot', async () => {
+    const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+    const kid1Db = testEnv.authenticatedContext(KID1_UID).firestore();
+    const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+
+    await assertSucceeds(
+      getDocs(query(collection(adminDb, 'inviteCodes'), where('householdId', '==', HOUSEHOLD_ID)))
+    );
+    await assertFails(getDocs(collection(adminDb, 'inviteCodes')));
+    await assertFails(
+      getDocs(query(collection(kid1Db, 'inviteCodes'), where('householdId', '==', HOUSEHOLD_ID)))
+    );
+    await assertFails(
+      getDocs(query(collection(outsiderDb, 'inviteCodes'), where('householdId', '==', HOUSEHOLD_ID)))
+    );
+  });
+
+  test('last member leaving can set autoDeleteAt on inviteCode; joining user can clear it to null', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await deleteDoc(doc(db, 'households', HOUSEHOLD_ID, 'members', ADMIN_UID));
+      await updateDoc(doc(db, 'households', HOUSEHOLD_ID), { memberCount: 1 });
+    });
+
+    const autoDeleteAt = futureTs(72);
+    const kid1Db = testEnv.authenticatedContext(KID1_UID).firestore();
+    const leaveBatch = writeBatch(kid1Db);
+    leaveBatch.delete(doc(kid1Db, 'households', HOUSEHOLD_ID, 'members', KID1_UID));
+    leaveBatch.update(doc(kid1Db, 'households', HOUSEHOLD_ID), {
+      memberCount: 0,
+      emptySince: serverTimestamp(),
+      autoDeleteAt,
+    });
+    leaveBatch.update(doc(kid1Db, 'inviteCodes', INVITE_CODE), { autoDeleteAt });
+    await assertSucceeds(leaveBatch.commit());
+
+    // Outsider cannot tamper with autoDeleteAt on an empty household's inviteCode
+    const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+    await assertFails(
+      updateDoc(doc(outsiderDb, 'inviteCodes', INVITE_CODE), { autoDeleteAt: futureTs(48) })
+    );
+    await assertFails(
+      updateDoc(doc(outsiderDb, 'inviteCodes', INVITE_CODE), { autoDeleteAt: null })
+    );
+
+    // Joining user can clear autoDeleteAt to null in the same batch
+    const kid2Db = testEnv.authenticatedContext(KID2_UID).firestore();
+    const joinBatch = writeBatch(kid2Db);
+    joinBatch.set(doc(kid2Db, 'households', HOUSEHOLD_ID, 'members', KID2_UID), {
+      username: 'Sam',
+      role: 'MEMBER',
+      points: 0,
+      joinCode: INVITE_CODE,
+    });
+    joinBatch.update(doc(kid2Db, 'households', HOUSEHOLD_ID), {
+      memberCount: 1,
+      emptySince: null,
+      autoDeleteAt: null,
+    });
+    joinBatch.update(doc(kid2Db, 'inviteCodes', INVITE_CODE), { autoDeleteAt: null });
+    await assertSucceeds(joinBatch.commit());
   });
 
   test('outsider cannot read household directly', async () => {
@@ -329,6 +394,118 @@ describe('Activity & overdue logs', () => {
     );
     await assertFails(
       deleteDoc(doc(adminDb, 'households', HOUSEHOLD_ID, 'activityLogs', 'log_1'))
+    );
+  });
+});
+
+describe('Admin Delete Group & cleanup rules', () => {
+  test('ordinary member cannot delete household or set deleting flag', async () => {
+    const kid1Db = testEnv.authenticatedContext(KID1_UID).firestore();
+    await assertFails(
+      updateDoc(doc(kid1Db, 'households', HOUSEHOLD_ID), { deleting: true })
+    );
+    await assertFails(deleteDoc(doc(kid1Db, 'households', HOUSEHOLD_ID)));
+  });
+
+  test('admin can delete activityLogs only after setting deleting=true, then delete group', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(
+        doc(ctx.firestore(), 'households', HOUSEHOLD_ID, 'activityLogs', 'log_del'),
+        {
+          taskId: 't1',
+          taskTitle: 'Sweep',
+          targetUid: KID1_UID,
+          actorUid: KID1_UID,
+          reason: 'COMPLETED',
+          resolution: 'UNRESOLVED',
+          pointsDelta: 0,
+          timestamp: serverTimestamp(),
+        }
+      );
+    });
+
+    const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+    await assertFails(
+      deleteDoc(doc(adminDb, 'households', HOUSEHOLD_ID, 'activityLogs', 'log_del'))
+    );
+    await assertSucceeds(
+      updateDoc(doc(adminDb, 'households', HOUSEHOLD_ID), { deleting: true })
+    );
+    await assertSucceeds(
+      deleteDoc(doc(adminDb, 'households', HOUSEHOLD_ID, 'activityLogs', 'log_del'))
+    );
+    const finalBatch = writeBatch(adminDb);
+    finalBatch.delete(doc(adminDb, 'households', HOUSEHOLD_ID, 'members', ADMIN_UID));
+    finalBatch.delete(doc(adminDb, 'households', HOUSEHOLD_ID));
+    await assertSucceeds(finalBatch.commit());
+  });
+});
+
+describe('Shared Family Calendar permissions', () => {
+  const validEvent = (overrides = {}) => ({
+    title: 'Zoo Outing',
+    description: '',
+    startAt: futureTs(2),
+    endAt: futureTs(4),
+    isAllDay: false,
+    category: 'OUTING',
+    colorHex: null,
+    location: 'City Zoo',
+    notes: '',
+    participantUids: [],
+    attendance: {},
+    recurrence: 'NONE',
+    recurrenceUntil: null,
+    reminderMinutesBefore: 60,
+    visibility: 'GROUP',
+    editPermission: 'CREATOR_AND_ADMINS',
+    createdBy: ADMIN_UID,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...overrides,
+  });
+
+  test('GROUP events are readable by members; PRIVATE events are hidden from others', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(
+        doc(db, 'households', HOUSEHOLD_ID, 'calendarEvents', 'ev_group'),
+        validEvent({ visibility: 'GROUP', createdBy: ADMIN_UID })
+      );
+      await setDoc(
+        doc(db, 'households', HOUSEHOLD_ID, 'calendarEvents', 'ev_private'),
+        validEvent({ visibility: 'PRIVATE', createdBy: ADMIN_UID })
+      );
+    });
+
+    const kid1Db = testEnv.authenticatedContext(KID1_UID).firestore();
+    await assertSucceeds(
+      getDoc(doc(kid1Db, 'households', HOUSEHOLD_ID, 'calendarEvents', 'ev_group'))
+    );
+    await assertFails(
+      getDoc(doc(kid1Db, 'households', HOUSEHOLD_ID, 'calendarEvents', 'ev_private'))
+    );
+  });
+
+  test('member can RSVP only for themselves and cannot edit ADMINS_ONLY event', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(
+        doc(ctx.firestore(), 'households', HOUSEHOLD_ID, 'calendarEvents', 'ev_rsvp'),
+        validEvent({ editPermission: 'ADMINS_ONLY', createdBy: ADMIN_UID })
+      );
+    });
+
+    const kid1Db = testEnv.authenticatedContext(KID1_UID).firestore();
+    await assertSucceeds(
+      updateDoc(doc(kid1Db, 'households', HOUSEHOLD_ID, 'calendarEvents', 'ev_rsvp'), {
+        attendance: { [KID1_UID]: 'GOING' },
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(kid1Db, 'households', HOUSEHOLD_ID, 'calendarEvents', 'ev_rsvp'), {
+        title: 'Hacked Title',
+      })
     );
   });
 });

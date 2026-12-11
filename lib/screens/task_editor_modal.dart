@@ -7,6 +7,8 @@ import '../models/chore_task.dart';
 import '../models/household.dart';
 import '../models/member.dart';
 import '../providers/app_providers.dart';
+import '../theme/toka_theme.dart';
+import '../widgets/toka_widgets.dart';
 
 class TaskEditorModal extends ConsumerStatefulWidget {
   final Household household;
@@ -39,6 +41,8 @@ class _TaskEditorModalState extends ConsumerState<TaskEditorModal> {
   late TimeMode _timeMode;
   late TaskStrictness _strictness;
   late RotationMode _rotationMode;
+  late TaskPriority _priority;
+  late String _category;
   late int _dailyTargetCount;
   late List<int> _daysOfWeek;
   late List<String> _criteria;
@@ -49,6 +53,16 @@ class _TaskEditorModalState extends ConsumerState<TaskEditorModal> {
   int _rewardPoints = 10;
   int _penaltyPoints = 15;
   bool _saving = false;
+
+  static const List<String> _categories = [
+    'General',
+    'Kitchen',
+    'Cleaning',
+    'Laundry',
+    'Outdoor',
+    'Pets',
+    'Bedroom',
+  ];
 
   @override
   void initState() {
@@ -64,6 +78,8 @@ class _TaskEditorModalState extends ConsumerState<TaskEditorModal> {
       _timeMode = t.timeMode;
       _strictness = t.strictness;
       _rotationMode = t.rotationMode;
+      _priority = t.priority;
+      _category = _categories.contains(t.category) ? t.category : 'General';
       _dailyTargetCount = t.dailyTargetCount;
       _roundsLabelsCtrl.text = t.roundLabels.join(', ');
       _daysOfWeek = [...t.daysOfWeek];
@@ -81,6 +97,8 @@ class _TaskEditorModalState extends ConsumerState<TaskEditorModal> {
       _timeMode = TimeMode.anytimeToday;
       _strictness = TaskStrictness.flexible;
       _rotationMode = RotationMode.none;
+      _priority = TaskPriority.normal;
+      _category = 'General';
       _dailyTargetCount = 1;
       _daysOfWeek = [1, 3, 5];
       _criteria = [];
@@ -100,6 +118,27 @@ class _TaskEditorModalState extends ConsumerState<TaskEditorModal> {
   String _formatTod(TimeOfDay tod) =>
       '${tod.hour.toString().padLeft(2, '0')}:${tod.minute.toString().padLeft(2, '0')}';
 
+  List<String> _advancedHighlights() {
+    final items = <String>[];
+    if (_category != 'General') items.add(_category);
+    if (_priority != TaskPriority.normal) items.add('${_priority.label} priority');
+    if (_rotationMode != RotationMode.none) items.add(_rotationMode.label);
+    if (_assignedTo == ChoreTask.assignAll &&
+        _allMode == AllAssignmentMode.everyone) {
+      items.add('Everyone does it');
+    }
+    if (_timeMode == TimeMode.timeWindow) {
+      items.add('${_formatTod(_startTime)}–${_formatTod(_endTime)}');
+    }
+    if (_strictness == TaskStrictness.strict) items.add('Strict deadline');
+    if (_dailyTargetCount > 1) items.add('$_dailyTargetCount rounds/day');
+    if (_criteria.isNotEmpty) items.add('${_criteria.length} conditions');
+    if (_descCtrl.text.trim().isNotEmpty || _perkCtrl.text.trim().isNotEmpty) {
+      items.add('Notes');
+    }
+    return items;
+  }
+
   void _applyPreset(ChorePreset preset) {
     setState(() {
       _titleCtrl.text = preset.title;
@@ -116,7 +155,7 @@ class _TaskEditorModalState extends ConsumerState<TaskEditorModal> {
   }
 
   Future<void> _save() async {
-    if (_titleCtrl.text.trim().isEmpty) return;
+    if (_saving || _titleCtrl.text.trim().isEmpty) return;
     setState(() => _saving = true);
 
     final now = DateTime.now();
@@ -156,7 +195,8 @@ class _TaskEditorModalState extends ConsumerState<TaskEditorModal> {
       allMode: _allMode,
       createdBy: widget.existingTask?.createdBy ?? widget.adminUid,
       scheduleType: _scheduleType,
-      daysOfWeek: _scheduleType == ScheduleType.weekly ? _daysOfWeek : const [],
+      daysOfWeek:
+          _scheduleType == ScheduleType.weekly ? _daysOfWeek : const [],
       timeMode: _timeMode,
       dueDateStr: dueDateStr,
       windowStart: winStart,
@@ -176,6 +216,8 @@ class _TaskEditorModalState extends ConsumerState<TaskEditorModal> {
       weekdayAssignees: _weekdayAssignees,
       rewardPoints: _rewardPoints,
       penaltyPoints: _penaltyPoints,
+      priority: _priority,
+      category: _category,
       status: widget.existingTask?.status ?? TaskStatus.pending,
     );
 
@@ -212,26 +254,24 @@ class _TaskEditorModalState extends ConsumerState<TaskEditorModal> {
       ),
       child: DraggableScrollableSheet(
         expand: false,
-        initialChildSize: 0.9,
+        initialChildSize: 0.86,
         maxChildSize: 0.96,
         builder: (ctx, scrollCtrl) => ListView(
           controller: scrollCtrl,
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
           children: [
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
                   isEdit ? 'Edit Chore' : 'New Chore',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleLarge
-                      ?.copyWith(fontWeight: FontWeight.bold),
+                  style: Theme.of(context).textTheme.titleLarge,
                 ),
                 if (isEdit)
                   IconButton(
-                    color: Theme.of(context).colorScheme.error,
-                    icon: const Icon(Icons.delete_outline),
+                    tooltip: 'Delete chore',
+                    color: TokaColors.danger,
+                    icon: const Icon(Icons.delete_outline_rounded),
                     onPressed: () async {
                       await ref.read(taskServiceProvider).deleteTask(
                             widget.household.id,
@@ -244,9 +284,12 @@ class _TaskEditorModalState extends ConsumerState<TaskEditorModal> {
             ),
             if (!isEdit) ...[
               const SizedBox(height: 8),
-              const Text(
-                'Quick presets (1-tap fill):',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              Text(
+                'Quick presets (1-tap fill)',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: TokaColors.inkMuted,
+                      fontWeight: FontWeight.w600,
+                    ),
               ),
               const SizedBox(height: 6),
               SingleChildScrollView(
@@ -266,43 +309,23 @@ class _TaskEditorModalState extends ConsumerState<TaskEditorModal> {
                 ),
               ),
             ],
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             TextField(
               controller: _titleCtrl,
+              textCapitalization: TextCapitalization.sentences,
               decoration: const InputDecoration(
                 labelText: 'Chore Title',
-                border: OutlineInputBorder(),
+                hintText: 'e.g. Wash Dishes, Take Out Trash',
+                prefixIcon: Icon(Icons.checklist_rounded),
               ),
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _descCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Notes (optional)',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<RotationMode>(
-              initialValue: _rotationMode,
-              decoration: const InputDecoration(
-                labelText: 'Assignment / Rotation',
-                border: OutlineInputBorder(),
-              ),
-              items: RotationMode.values
-                  .map((r) => DropdownMenuItem(value: r, child: Text(r.label)))
-                  .toList(),
-              onChanged: (v) {
-                if (v != null) setState(() => _rotationMode = v);
-              },
-            ),
-            const SizedBox(height: 12),
-            if (_rotationMode == RotationMode.none) ...[
+            if (_rotationMode == RotationMode.none)
               DropdownButtonFormField<String>(
                 initialValue: _assignedTo,
                 decoration: const InputDecoration(
                   labelText: 'Assigned To',
-                  border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.person_outline_rounded),
                 ),
                 items: [
                   const DropdownMenuItem(
@@ -324,68 +347,12 @@ class _TaskEditorModalState extends ConsumerState<TaskEditorModal> {
                   if (v != null) setState(() => _assignedTo = v);
                 },
               ),
-              if (_assignedTo == ChoreTask.assignAll) ...[
-                const SizedBox(height: 8),
-                SegmentedButton<AllAssignmentMode>(
-                  segments: const [
-                    ButtonSegment(
-                      value: AllAssignmentMode.anyOne,
-                      label: Text('First to finish'),
-                    ),
-                    ButtonSegment(
-                      value: AllAssignmentMode.everyone,
-                      label: Text('Everyone does it'),
-                    ),
-                  ],
-                  selected: {_allMode},
-                  onSelectionChanged: (s) =>
-                      setState(() => _allMode = s.first),
-                ),
-              ],
-            ] else if (_rotationMode == RotationMode.byWeekday) ...[
-              const Text(
-                'Assign member per weekday (e.g. Mon–Tue Kid 1, Wed–Thu Kid 2):',
-                style: TextStyle(fontSize: 12),
-              ),
-              const SizedBox(height: 6),
-              for (var day = 1; day <= 7; day++)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Row(
-                    children: [
-                      SizedBox(width: 44, child: Text(dayLabels[day]!)),
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          initialValue: _weekdayAssignees[day] ??
-                              (widget.members.isNotEmpty
-                                  ? widget.members.first.uid
-                                  : ChoreTask.assignUnassigned),
-                          isDense: true,
-                          items: widget.members
-                              .map(
-                                (m) => DropdownMenuItem(
-                                  value: m.uid,
-                                  child: Text(m.username),
-                                ),
-                              )
-                              .toList(),
-                          onChanged: (v) {
-                            if (v != null) {
-                              setState(() => _weekdayAssignees[day] = v);
-                            }
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
             const SizedBox(height: 12),
             DropdownButtonFormField<ScheduleType>(
               initialValue: _scheduleType,
               decoration: const InputDecoration(
                 labelText: 'Schedule',
-                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.repeat_rounded),
               ),
               items: ScheduleType.values
                   .map((s) => DropdownMenuItem(value: s, child: Text(s.label)))
@@ -416,165 +383,346 @@ class _TaskEditorModalState extends ConsumerState<TaskEditorModal> {
                 ],
               ),
             ],
-            const SizedBox(height: 12),
-            Row(
+            const SizedBox(height: 16),
+            TokaAdvancedSection(
+              title: 'Advanced',
+              subtitle:
+                  'Rotation, time window, strictness, rounds, checklist, priority & points',
+              activeHighlights: _advancedHighlights(),
               children: [
-                Expanded(
-                  child: Text('Daily Rounds Required: $_dailyTargetCount'),
-                ),
-                IconButton(
-                  onPressed: _dailyTargetCount > 1
-                      ? () => setState(() => _dailyTargetCount--)
-                      : null,
-                  icon: const Icon(Icons.remove_circle_outline),
-                ),
-                IconButton(
-                  onPressed: _dailyTargetCount < 6
-                      ? () => setState(() => _dailyTargetCount++)
-                      : null,
-                  icon: const Icon(Icons.add_circle_outline),
-                ),
-              ],
-            ),
-            if (_dailyTargetCount > 1) ...[
-              TextField(
-                controller: _roundsLabelsCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Round Labels (comma-separated)',
-                  hintText: 'Breakfast, Lunch, Dinner',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            SegmentedButton<TimeMode>(
-              segments: const [
-                ButtonSegment(
-                  value: TimeMode.anytimeToday,
-                  label: Text('Anytime Today'),
-                ),
-                ButtonSegment(
-                  value: TimeMode.timeWindow,
-                  label: Text('Time Window'),
-                ),
-              ],
-              selected: {_timeMode},
-              onSelectionChanged: (s) => setState(() => _timeMode = s.first),
-            ),
-            if (_timeMode == TimeMode.timeWindow) ...[
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () async {
-                        final picked = await showTimePicker(
-                          context: context,
-                          initialTime: _startTime,
-                        );
-                        if (picked != null) setState(() => _startTime = picked);
-                      },
-                      child: Text('Start: ${_formatTod(_startTime)}'),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: _category,
+                        decoration: const InputDecoration(labelText: 'Category'),
+                        items: _categories
+                            .map(
+                              (c) => DropdownMenuItem(value: c, child: Text(c)),
+                            )
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) setState(() => _category = v);
+                        },
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () async {
-                        final picked = await showTimePicker(
-                          context: context,
-                          initialTime: _endTime,
-                        );
-                        if (picked != null) setState(() => _endTime = picked);
-                      },
-                      child: Text('End: ${_formatTod(_endTime)}'),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: DropdownButtonFormField<TaskPriority>(
+                        initialValue: _priority,
+                        decoration: const InputDecoration(labelText: 'Priority'),
+                        items: TaskPriority.values
+                            .map(
+                              (p) => DropdownMenuItem(
+                                value: p,
+                                child: ChorePriorityStamp(
+                                  priority: p,
+                                  compact: true,
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) setState(() => _priority = v);
+                        },
+                      ),
                     ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _descCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Notes / Instructions (optional)',
                   ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 12),
-            SegmentedButton<TaskStrictness>(
-              segments: const [
-                ButtonSegment(
-                  value: TaskStrictness.flexible,
-                  label: Text('Flexible (Late OK)'),
+                  onChanged: (_) => setState(() {}),
                 ),
-                ButtonSegment(
-                  value: TaskStrictness.strict,
-                  label: Text('Strict Deadline'),
-                ),
-              ],
-              selected: {_strictness},
-              onSelectionChanged: (s) => setState(() => _strictness = s.first),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _criteriaCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Add Completion Condition (optional)',
-                      hintText: 'e.g. Sink must be clean',
-                      border: OutlineInputBorder(),
-                    ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<RotationMode>(
+                  initialValue: _rotationMode,
+                  decoration: const InputDecoration(
+                    labelText: 'Rotation / Assignment Rule',
                   ),
-                ),
-                const SizedBox(width: 8),
-                IconButton.filledTonal(
-                  icon: const Icon(Icons.add),
-                  onPressed: () {
-                    final text = _criteriaCtrl.text.trim();
-                    if (text.isEmpty) return;
-                    setState(() {
-                      _criteria.add(text);
-                      _criteriaCtrl.clear();
-                    });
+                  items: RotationMode.values
+                      .map(
+                        (r) => DropdownMenuItem(value: r, child: Text(r.label)),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _rotationMode = v);
                   },
                 ),
-              ],
-            ),
-            if (_criteria.isNotEmpty)
-              Wrap(
-                spacing: 6,
-                children: _criteria
-                    .map(
-                      (c) => Chip(
-                        label: Text(c),
-                        onDeleted: () => setState(() => _criteria.remove(c)),
+                if (_rotationMode == RotationMode.none &&
+                    _assignedTo == ChoreTask.assignAll) ...[
+                  const SizedBox(height: 10),
+                  SegmentedButton<AllAssignmentMode>(
+                    segments: const [
+                      ButtonSegment(
+                        value: AllAssignmentMode.anyOne,
+                        label: Text('First to finish'),
                       ),
-                    )
-                    .toList(),
-              ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _perkCtrl,
-              decoration: const InputDecoration(
-                labelText: 'After Completion Note (optional)',
-                hintText: 'e.g. After finishing, you can play games',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            if (widget.household.enablePoints) ...[
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('Reward: +$_rewardPoints pts'),
-                  ),
-                  Expanded(
-                    child: Text('Penalty: -$_penaltyPoints pts'),
+                      ButtonSegment(
+                        value: AllAssignmentMode.everyone,
+                        label: Text('Everyone does it'),
+                      ),
+                    ],
+                    selected: {_allMode},
+                    onSelectionChanged: (s) =>
+                        setState(() => _allMode = s.first),
                   ),
                 ],
-              ),
-            ],
+                if (_rotationMode == RotationMode.byWeekday) ...[
+                  const SizedBox(height: 10),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Assign member per weekday:',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  for (var day = 1; day <= 7; day++)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: [
+                          SizedBox(width: 44, child: Text(dayLabels[day]!)),
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: _weekdayAssignees[day] ??
+                                  (widget.members.isNotEmpty
+                                      ? widget.members.first.uid
+                                      : ChoreTask.assignUnassigned),
+                              isDense: true,
+                              items: widget.members
+                                  .map(
+                                    (m) => DropdownMenuItem(
+                                      value: m.uid,
+                                      child: Text(m.username),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _weekdayAssignees[day] = v);
+                                }
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 12),
+                SegmentedButton<TimeMode>(
+                  segments: const [
+                    ButtonSegment(
+                      value: TimeMode.anytimeToday,
+                      label: Text('Anytime Today'),
+                    ),
+                    ButtonSegment(
+                      value: TimeMode.timeWindow,
+                      label: Text('Time Window'),
+                    ),
+                  ],
+                  selected: {_timeMode},
+                  onSelectionChanged: (s) =>
+                      setState(() => _timeMode = s.first),
+                ),
+                if (_timeMode == TimeMode.timeWindow) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () async {
+                            final picked = await showTimePicker(
+                              context: context,
+                              initialTime: _startTime,
+                            );
+                            if (picked != null) {
+                              setState(() => _startTime = picked);
+                            }
+                          },
+                          child: Text('Start: ${_formatTod(_startTime)}'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () async {
+                            final picked = await showTimePicker(
+                              context: context,
+                              initialTime: _endTime,
+                            );
+                            if (picked != null) {
+                              setState(() => _endTime = picked);
+                            }
+                          },
+                          child: Text('End: ${_formatTod(_endTime)}'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 12),
+                SegmentedButton<TaskStrictness>(
+                  segments: const [
+                    ButtonSegment(
+                      value: TaskStrictness.flexible,
+                      label: Text('Flexible (Late OK)'),
+                    ),
+                    ButtonSegment(
+                      value: TaskStrictness.strict,
+                      label: Text('Strict Deadline'),
+                    ),
+                  ],
+                  selected: {_strictness},
+                  onSelectionChanged: (s) =>
+                      setState(() => _strictness = s.first),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('Daily Rounds Required: $_dailyTargetCount'),
+                    ),
+                    IconButton(
+                      onPressed: _dailyTargetCount > 1
+                          ? () => setState(() => _dailyTargetCount--)
+                          : null,
+                      icon: const Icon(Icons.remove_circle_outline),
+                    ),
+                    IconButton(
+                      onPressed: _dailyTargetCount < 6
+                          ? () => setState(() => _dailyTargetCount++)
+                          : null,
+                      icon: const Icon(Icons.add_circle_outline),
+                    ),
+                  ],
+                ),
+                if (_dailyTargetCount > 1) ...[
+                  TextField(
+                    controller: _roundsLabelsCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Round Labels (comma-separated)',
+                      hintText: 'Breakfast, Lunch, Dinner',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _criteriaCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Completion Condition',
+                          hintText: 'e.g. Sink must be clean',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filledTonal(
+                      icon: const Icon(Icons.add_rounded),
+                      onPressed: () {
+                        final text = _criteriaCtrl.text.trim();
+                        if (text.isEmpty) return;
+                        setState(() {
+                          _criteria.add(text);
+                          _criteriaCtrl.clear();
+                        });
+                      },
+                    ),
+                  ],
+                ),
+                if (_criteria.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    children: _criteria
+                        .map(
+                          (c) => Chip(
+                            label: Text(c),
+                            onDeleted: () =>
+                                setState(() => _criteria.remove(c)),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _perkCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'After Completion Note (optional)',
+                    hintText: 'e.g. After finishing, you can play games',
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+                if (widget.household.enablePoints) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Text('Reward: +$_rewardPoints'),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.remove, size: 18),
+                              onPressed: _rewardPoints > 0
+                                  ? () => setState(() => _rewardPoints -= 5)
+                                  : null,
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.add, size: 18),
+                              onPressed: () =>
+                                  setState(() => _rewardPoints += 5),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Text('Penalty: -$_penaltyPoints'),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.remove, size: 18),
+                              onPressed: _penaltyPoints > 0
+                                  ? () => setState(() => _penaltyPoints -= 5)
+                                  : null,
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.add, size: 18),
+                              onPressed: () =>
+                                  setState(() => _penaltyPoints += 5),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
             const SizedBox(height: 20),
-            FilledButton(
+            FilledButton.icon(
               onPressed: _saving ? null : _save,
-              child: _saving
-                  ? const CircularProgressIndicator()
-                  : Text(isEdit ? 'Save Changes' : 'Create Chore'),
+              icon: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.check_rounded),
+              label: Text(isEdit ? 'Save Changes' : 'Create Chore'),
             ),
           ],
         ),

@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
+import '../models/calendar_event.dart';
 import '../models/household.dart';
 import 'notification_service.dart';
 import 'task_service.dart';
@@ -46,9 +47,23 @@ void callbackDispatcher() {
       );
 
       final refreshedTasks = await taskService.fetchTasksOnce(householdId);
+      final events = <CalendarEvent>[];
+      try {
+        final evCol = db
+            .collection('households')
+            .doc(householdId)
+            .collection('calendarEvents');
+        final groupSnap =
+            await evCol.where('visibility', isEqualTo: 'GROUP').get();
+        for (final d in groupSnap.docs) {
+          events.add(CalendarEvent.fromMap(d.id, d.data()));
+        }
+      } catch (_) {}
+
       await NotificationService.instance.init(timezoneName: household.timezone);
       await NotificationService.instance.rescheduleForMember(
         tasks: refreshedTasks,
+        events: events,
         memberUid: uid,
         allMemberUids: memberUids,
       );
