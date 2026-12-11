@@ -14,9 +14,11 @@ class SketchPaperBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: _NotebookPaperPainter(),
-      child: child,
+    return RepaintBoundary(
+      child: CustomPaint(
+        painter: _NotebookPaperPainter(),
+        child: child,
+      ),
     );
   }
 }
@@ -502,6 +504,8 @@ class TokaLogo extends StatelessWidget {
           'assets/icon/toka_icon.png',
           width: size,
           height: size,
+          cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).round(),
+          cacheHeight: (size * MediaQuery.devicePixelRatioOf(context)).round(),
           fit: BoxFit.contain,
           errorBuilder: (_, _, _) => Container(
             width: size,
@@ -647,6 +651,8 @@ class TokaEmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = accentColor ?? TokaColors.crayonOrange;
+    final stampedInk = Color.lerp(color, TokaColors.ink, 0.20) ?? color;
+    final stampSeed = title.hashCode ^ icon.codePoint;
     return CustomPaint(
       painter: _DashedBoxPainter(
         color: TokaColors.inkMedium.withValues(alpha: 0.65),
@@ -657,18 +663,44 @@ class TokaEmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 52,
-              height: 52,
-              decoration: BoxDecoration(
-                color: TokaColors.stickyYellow,
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: TokaColors.ink.withValues(alpha: 0.45),
-                  width: 1.5,
+            Transform(
+              alignment: Alignment.center,
+              transform: Matrix4.identity()
+                ..setEntry(3, 2, 0.002)
+                ..rotateX(0.08)
+                ..rotateY(-0.10)
+                ..rotateZ(-0.11),
+              child: SizedBox(
+                width: 66,
+                height: 66,
+                child: CustomPaint(
+                  painter: _RoundStampPainter(
+                    inkColor: stampedInk,
+                    seed: stampSeed,
+                  ),
+                  child: Center(
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        // Faint ink-press bleed offset behind the icon.
+                        Transform.translate(
+                          offset: const Offset(0.9, 0.7),
+                          child: Icon(
+                            icon,
+                            size: 27,
+                            color: stampedInk.withValues(alpha: 0.16),
+                          ),
+                        ),
+                        Icon(
+                          icon,
+                          size: 27,
+                          color: stampedInk.withValues(alpha: 0.78),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-              child: Icon(icon, size: 26, color: color),
             ),
             const SizedBox(height: 12),
             Text(
@@ -704,6 +736,120 @@ class TokaEmptyState extends StatelessWidget {
       ),
     );
   }
+}
+
+class _RoundStampPainter extends CustomPainter {
+  final Color inkColor;
+  final int seed;
+
+  const _RoundStampPainter({required this.inkColor, required this.seed});
+
+  void _drawWobblyRing(
+    Canvas canvas, {
+    required Offset center,
+    required double radius,
+    required double strokeWidth,
+    required double baseAlpha,
+    required math.Random rng,
+    int segments = 52,
+    double gapChance = 0.14,
+  }) {
+    final step = (math.pi * 2) / segments;
+    for (var i = 0; i < segments; i++) {
+      // Natural dry-ink skips where the rubber stamp barely touched paper.
+      if (rng.nextDouble() < gapChance) continue;
+
+      final a0 = i * step;
+      final a1 = (i + 0.92) * step;
+      final r0 = radius + (rng.nextDouble() - 0.5) * 1.15;
+      final r1 = radius + (rng.nextDouble() - 0.5) * 1.15;
+
+      final p0 = Offset(center.dx + r0 * math.cos(a0), center.dy + r0 * math.sin(a0));
+      final p1 = Offset(center.dx + r1 * math.cos(a1), center.dy + r1 * math.sin(a1));
+
+      final segAlpha =
+          (baseAlpha * (0.55 + rng.nextDouble() * 0.45)).clamp(0.12, 0.92);
+      final paint = Paint()
+        ..color = inkColor.withValues(alpha: segAlpha)
+        ..strokeWidth = strokeWidth * (0.72 + rng.nextDouble() * 0.45)
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(p0, p1, paint);
+    }
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rng = math.Random(seed);
+    final center = Offset(size.width / 2, size.height / 2);
+    final outerR = size.width * 0.45;
+    final innerR = size.width * 0.36;
+
+    // Subtle uneven ink bleed blotches on paper.
+    canvas.drawCircle(
+      center + const Offset(0.5, 0.4),
+      outerR,
+      Paint()..color = inkColor.withValues(alpha: 0.055),
+    );
+
+    // Faint smudged double-press ghost ring.
+    _drawWobblyRing(
+      canvas,
+      center: center + const Offset(0.9, 0.8),
+      radius: outerR,
+      strokeWidth: 1.5,
+      baseAlpha: 0.16,
+      rng: rng,
+      segments: 36,
+      gapChance: 0.35,
+    );
+
+    // Main outer rubber stamp ring with hand-cut irregularity & dry-ink gaps.
+    _drawWobblyRing(
+      canvas,
+      center: center,
+      radius: outerR,
+      strokeWidth: 2.3,
+      baseAlpha: 0.78,
+      rng: rng,
+      segments: 56,
+      gapChance: 0.13,
+    );
+
+    // Inner hairline ring.
+    _drawWobblyRing(
+      canvas,
+      center: center,
+      radius: innerR,
+      strokeWidth: 1.05,
+      baseAlpha: 0.48,
+      rng: rng,
+      segments: 44,
+      gapChance: 0.22,
+    );
+
+    // Fine ink-pad grain / stipple speckles around the rings & interior.
+    for (var i = 0; i < 34; i++) {
+      final angle = rng.nextDouble() * math.pi * 2;
+      final band = i < 24
+          ? outerR + (rng.nextDouble() - 0.5) * 4.5
+          : innerR * (0.35 + rng.nextDouble() * 0.65);
+      final dotR = 0.35 + rng.nextDouble() * 0.75;
+      final dotAlpha = 0.14 + rng.nextDouble() * 0.34;
+      canvas.drawCircle(
+        Offset(
+          center.dx + band * math.cos(angle),
+          center.dy + band * math.sin(angle),
+        ),
+        dotR,
+        Paint()..color = inkColor.withValues(alpha: dotAlpha),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RoundStampPainter oldDelegate) =>
+      oldDelegate.inkColor != inkColor || oldDelegate.seed != seed;
 }
 
 class _DashedBoxPainter extends CustomPainter {
@@ -754,11 +900,13 @@ class _DashedBoxPainter extends CustomPainter {
 class ChorePriorityStamp extends StatelessWidget {
   final TaskPriority priority;
   final bool compact;
+  final int? seed;
 
   const ChorePriorityStamp({
     super.key,
     required this.priority,
     this.compact = false,
+    this.seed,
   });
 
   static Color inkColorFor(TaskPriority priority) {
@@ -777,15 +925,33 @@ class ChorePriorityStamp extends StatelessWidget {
     };
   }
 
+  /// Deterministic per-chore 3D rubber-stamp transform (subtle roll, pitch, yaw)
+  /// so every chore card looks freshly hand-stamped without jittering on rebuild.
+  static Matrix4 stampTransform(TaskPriority priority, int? seed) {
+    if (seed == null) {
+      return Matrix4.rotationZ(angleFor(priority));
+    }
+    final rng = math.Random(seed ^ (priority.index * 7919));
+    final roll = (rng.nextDouble() * 2 - 1) * 0.12; // ~ -7° to +7°
+    final pitch = (rng.nextDouble() * 2 - 1) * 0.16; // subtle vertical press angle
+    final yaw = (rng.nextDouble() * 2 - 1) * 0.20; // subtle horizontal press angle
+    return Matrix4.identity()
+      ..setEntry(3, 2, 0.0025)
+      ..rotateX(pitch)
+      ..rotateY(yaw)
+      ..rotateZ(roll);
+  }
+
   @override
   Widget build(BuildContext context) {
     final ink = inkColorFor(priority);
     final label = priority.label.toUpperCase();
+    final effectiveSeed = seed ?? (priority.index + 1);
 
     final stamp = CustomPaint(
       painter: _InkStampPainter(
         inkColor: ink,
-        seed: priority.index + 1,
+        seed: effectiveSeed,
       ),
       child: Padding(
         padding: EdgeInsets.symmetric(
@@ -806,8 +972,9 @@ class ChorePriorityStamp extends StatelessWidget {
     );
 
     if (compact) return stamp;
-    return Transform.rotate(
-      angle: angleFor(priority),
+    return Transform(
+      alignment: Alignment.center,
+      transform: stampTransform(priority, seed),
       child: stamp,
     );
   }
@@ -857,7 +1024,7 @@ class _InkStampPainter extends CustomPainter {
       // Left edge
       ..lineTo(0.4, h - r)
       ..lineTo(0.2, r)
-      ..close();
+      ..lineTo(r, 0.4);
     canvas.drawPath(path, outerPaint);
 
     // Inner hairline stamp frame.

@@ -22,11 +22,16 @@ final calendarServiceProvider =
 final updateCheckServiceProvider =
     Provider<UpdateCheckService>((ref) => UpdateCheckService());
 
+/// Preloaded from SharedPreferences during parallel bootstrap in `main()`.
+final preloadedHouseholdIdProvider = Provider<String?>((ref) => null);
+final preloadedHouseholdReadyProvider = Provider<bool>((ref) => false);
+
 class ActiveHouseholdNotifier extends Notifier<String?> {
   @override
-  String? build() => null;
+  String? build() => ref.read(preloadedHouseholdIdProvider);
 
   Future<void> loadSaved() async {
+    if (ref.read(activeHouseholdLoadedProvider)) return;
     final saved = await ref.read(authServiceProvider).getActiveHouseholdId();
     state = saved;
     ref.read(activeHouseholdLoadedProvider.notifier).markLoaded();
@@ -54,7 +59,7 @@ class ActiveHouseholdNotifier extends Notifier<String?> {
 
 class ActiveHouseholdLoadedNotifier extends Notifier<bool> {
   @override
-  bool build() => false;
+  bool build() => ref.read(preloadedHouseholdReadyProvider);
 
   void markLoaded() => state = true;
 }
@@ -116,14 +121,20 @@ final tasksStreamProvider = StreamProvider<List<ChoreTask>>((ref) {
 final calendarEventsStreamProvider = StreamProvider<List<CalendarEvent>>((ref) {
   final id = ref.watch(activeHouseholdIdProvider);
   final uid = ref.watch(currentUidProvider).value;
-  final myMember = ref.watch(myMemberStreamProvider).value;
-  if (id == null || id.isEmpty || uid == null || uid.isEmpty) {
+  // Select only the admin flag (and wait until myMember resolves) so we never
+  // open 3 queries as non-admin and immediately tear them down to re-subscribe
+  // as admin, and so unrelated member field updates (e.g. points) don't churn
+  // calendar listeners.
+  final isAdmin = ref.watch(
+    myMemberStreamProvider.select((a) => a.hasValue ? (a.value?.isAdmin ?? false) : null),
+  );
+  if (id == null || id.isEmpty || uid == null || uid.isEmpty || isAdmin == null) {
     return Stream.value(const []);
   }
   return ref.watch(calendarServiceProvider).watchEvents(
         householdId: id,
         myUid: uid,
-        isAdmin: myMember?.isAdmin ?? false,
+        isAdmin: isAdmin,
       );
 });
 
@@ -139,8 +150,8 @@ final unlockRulesStreamProvider = StreamProvider<List<UnlockRule>>((ref) {
   return ref.watch(householdServiceProvider).watchUnlockRules(id);
 });
 
-final updateAvailableProvider = StreamProvider<AppUpdateInfo?>((ref) {
-  return ref.watch(updateCheckServiceProvider).watchAvailableUpdate();
+final updateAvailableProvider = FutureProvider<AppUpdateInfo?>((ref) {
+  return ref.watch(updateCheckServiceProvider).checkAvailableUpdate();
 });
 
 /// Emits the current local [DateTime] immediately and every minute so

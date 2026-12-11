@@ -20,12 +20,11 @@ class UpdateCheckService {
   UpdateCheckService({FirebaseFirestore? db})
       : _db = db ?? FirebaseFirestore.instance;
 
-  Stream<AppUpdateInfo?> watchAvailableUpdate() {
-    return _db
-        .collection('appConfig')
-        .doc('latest')
-        .snapshots()
-        .map((snap) {
+  /// One-time check for a newer APK release (avoids keeping a permanent
+  /// real-time Firestore listener open for static app version metadata).
+  Future<AppUpdateInfo?> checkAvailableUpdate() async {
+    try {
+      final snap = await _db.collection('appConfig').doc('latest').get();
       if (!snap.exists || snap.data() == null) return null;
       final data = snap.data()!;
       final remoteCode = (data['versionCode'] as num?)?.toInt() ?? 0;
@@ -35,6 +34,8 @@ class UpdateCheckService {
         versionName: (data['versionName'] as String?) ?? '$remoteCode',
         apkUrl: (data['apkUrl'] as String?) ?? '',
       );
-    }).handleError((_) => null);
+    } catch (_) {
+      return null;
+    }
   }
 }

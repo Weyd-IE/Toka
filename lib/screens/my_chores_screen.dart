@@ -640,28 +640,16 @@ class _ChoreCard extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Expanded(
-                          child: SketchStrikethroughText(
-                            titleText,
-                            struck: isDoneView,
-                            style: const TextStyle(
-                              fontFamily: TokaFonts.display,
-                              fontSize: 23,
-                              fontWeight: FontWeight.w700,
-                              color: TokaColors.ink,
-                              height: 1.18,
-                            ),
-                          ),
-                        ),
-                        if (!isDoneView)
-                          Padding(
-                            padding: const EdgeInsets.only(left: 8),
-                            child: ChorePriorityStamp(priority: task.priority),
-                          ),
-                      ],
+                    SketchStrikethroughText(
+                      titleText,
+                      struck: isDoneView,
+                      style: const TextStyle(
+                        fontFamily: TokaFonts.display,
+                        fontSize: 23,
+                        fontWeight: FontWeight.w700,
+                        color: TokaColors.ink,
+                        height: 1.18,
+                      ),
                     ),
                     const SizedBox(height: 3),
                     Text(
@@ -674,35 +662,52 @@ class _ChoreCard extends ConsumerWidget {
                                 : TokaColors.inkMedium,
                           ),
                     ),
+                    if (!isDoneView) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          ChorePriorityStamp(
+                            priority: task.priority,
+                            seed: seed,
+                          ),
+                          if (task.timeMode == TimeMode.timeWindow)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isOverdue
+                                    ? TokaColors.markerPink
+                                    : TokaColors.markerOrange,
+                                borderRadius: TokaColors.sketchPillRadius,
+                                border: Border.all(
+                                  color: isOverdue
+                                      ? TokaColors.crayonRed
+                                      : TokaColors.ink.withValues(alpha: 0.45),
+                                  width: 1.3,
+                                ),
+                              ),
+                              child: Text(
+                                countdown,
+                                style: TextStyle(
+                                  fontFamily: TokaFonts.handwritten,
+                                  fontSize: 13,
+                                  color: isOverdue
+                                      ? TokaColors.danger
+                                      : TokaColors.ink,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
-              if (task.timeMode == TimeMode.timeWindow && !isDoneView)
-                Container(
-                  margin: const EdgeInsets.only(left: 6),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: isOverdue
-                        ? TokaColors.markerPink
-                        : TokaColors.markerOrange,
-                    borderRadius: TokaColors.sketchPillRadius,
-                    border: Border.all(
-                      color: isOverdue
-                          ? TokaColors.crayonRed
-                          : TokaColors.ink.withValues(alpha: 0.45),
-                      width: 1.3,
-                    ),
-                  ),
-                  child: Text(
-                    countdown,
-                    style: TextStyle(
-                      fontFamily: TokaFonts.handwritten,
-                      fontSize: 13,
-                      color: isOverdue ? TokaColors.danger : TokaColors.ink,
-                    ),
-                  ),
-                ),
               if (isAdmin)
                 PopupMenuButton<String>(
                   tooltip: 'Chore actions',

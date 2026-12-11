@@ -26,10 +26,21 @@ class CalendarScreen extends ConsumerStatefulWidget {
 }
 
 class _CalendarScreenState extends ConsumerState<CalendarScreen> {
+  static final DateFormat _monthTitleFmt = DateFormat('MMMM y');
+  static final DateFormat _selectedDayFmt = DateFormat('EEEE, MMM d');
+  static final DateFormat _detailDateFmt = DateFormat('EEE, MMM d, y');
+  static final DateFormat _detailTimeFmt = DateFormat('h:mm a');
+
   late DateTime _focusedMonth;
   late DateTime _selectedDay;
   bool _agendaOnlyMode = false;
   EventCategory? _categoryFilter;
+
+  // Memoized month expansion so 1-minute ticks don't re-expand the month grid.
+  List<CalendarEvent>? _cachedAllEvents;
+  EventCategory? _cachedCategoryFilter;
+  DateTime? _cachedMonth;
+  List<EventOccurrence> _cachedMonthOccurrences = const [];
 
   @override
   void initState() {
@@ -87,8 +98,8 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     final canEdit = event.canEdit(widget.myUid, isAdmin: isAdmin);
     final canDelete = event.canDelete(widget.myUid, isAdmin: isAdmin);
     final myStatus = event.attendance[widget.myUid];
-    final dateFmt = DateFormat('EEE, MMM d, y');
-    final timeFmt = DateFormat('h:mm a');
+    final dateFmt = _detailDateFmt;
+    final timeFmt = _detailTimeFmt;
 
     showModalBottomSheet<void>(
       context: context,
@@ -306,13 +317,22 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
         ? allEvents
         : allEvents.where((e) => e.category == _categoryFilter).toList();
 
-    final monthStart = DateTime(_focusedMonth.year, _focusedMonth.month, 1);
-    final monthEnd = DateTime(_focusedMonth.year, _focusedMonth.month + 1, 0);
-    final monthOccurrences = CalendarLogic.expandEventsForRange(
-      filteredEvents,
-      monthStart,
-      monthEnd,
-    );
+    if (!identical(_cachedAllEvents, allEvents) ||
+        _cachedCategoryFilter != _categoryFilter ||
+        _cachedMonth != _focusedMonth) {
+      final monthStart = DateTime(_focusedMonth.year, _focusedMonth.month, 1);
+      final monthEnd = DateTime(_focusedMonth.year, _focusedMonth.month + 1, 0);
+      _cachedMonthOccurrences = CalendarLogic.expandEventsForRange(
+        filteredEvents,
+        monthStart,
+        monthEnd,
+      );
+      _cachedAllEvents = allEvents;
+      _cachedCategoryFilter = _categoryFilter;
+      _cachedMonth = _focusedMonth;
+    }
+
+    final monthOccurrences = _cachedMonthOccurrences;
     final selectedDayEvents =
         CalendarLogic.occurrencesOnDay(monthOccurrences, _selectedDay);
     final upcomingEvents = CalendarLogic.upcomingOccurrences(
@@ -322,8 +342,8 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
       limit: 30,
     );
 
-    final monthTitle = DateFormat('MMMM y').format(_focusedMonth);
-    final selectedDayTitle = DateFormat('EEEE, MMM d').format(_selectedDay);
+    final monthTitle = _monthTitleFmt.format(_focusedMonth);
+    final selectedDayTitle = _selectedDayFmt.format(_selectedDay);
 
     return RefreshIndicator(
       onRefresh: widget.onRefresh ?? () async {},

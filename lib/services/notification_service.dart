@@ -1,6 +1,6 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:intl/intl.dart';
-import 'package:timezone/data/latest_all.dart' as tz_data;
+import 'package:timezone/data/latest_10y.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../logic/calendar_logic.dart';
@@ -24,6 +24,8 @@ class NotificationService {
   static const _persistentChoreNagId = 100001;
   static const _persistentEventNagId = 100002;
   static const _weeklySummaryId = 990001;
+
+  static final DateFormat _timeFmt = DateFormat('h:mm a');
 
   final Set<String> _endedEventNotifiedKeys = {};
 
@@ -74,9 +76,9 @@ class NotificationService {
       } catch (_) {}
     }
 
-    final offsetMs = DateTime.now().timeZoneOffset.inMilliseconds;
+    final offset = DateTime.now().timeZoneOffset;
     for (final loc in tz.timeZoneDatabase.locations.values) {
-      if (loc.currentTimeZone.offset == offsetMs) {
+      if (loc.currentTimeZone.offset == offset) {
         tz.setLocalLocation(loc);
         return;
       }
@@ -101,6 +103,36 @@ class NotificationService {
 
   tz.TZDateTime _toTz(DateTime localDt) =>
       tz.TZDateTime.from(localDt.toUtc(), tz.local);
+
+  /// Lightweight refresh for minute ticks: updates only the 1–2 persistent
+  /// notifications (pending chores & ongoing/upcoming events) without
+  /// re-scheduling dozens of future OS alarms.
+  Future<void> refreshPersistentNags({
+    required List<ChoreTask> tasks,
+    required String memberUid,
+    required List<String> allMemberUids,
+    List<CalendarEvent> events = const [],
+  }) async {
+    if (!_initialized) await init();
+    if (!_initialized) return;
+
+    final nowLocal = DateTime.now();
+    final todayStr = RecurrenceEngine.formatDate(nowLocal);
+
+    await _updatePersistentChoreNag(
+      tasks: tasks,
+      memberUid: memberUid,
+      allMemberUids: allMemberUids,
+      now: nowLocal,
+      todayStr: todayStr,
+    );
+
+    await _updatePersistentEventNotifications(
+      events: events,
+      memberUid: memberUid,
+      now: nowLocal,
+    );
+  }
 
   Future<void> rescheduleForMember({
     required List<ChoreTask> tasks,
@@ -271,7 +303,6 @@ class NotificationService {
       return;
     }
 
-    final timeFmt = DateFormat('h:mm a');
     final windowOccs = CalendarLogic.expandEventsForRange(
       events,
       now.subtract(const Duration(days: 1)),
@@ -312,7 +343,7 @@ class NotificationService {
         title: 'Happening now: ${first.event.title}$extra',
         body: first.event.isAllDay
             ? 'All-day event$loc'
-            : 'Ends at ${timeFmt.format(first.endAt)}$loc',
+            : 'Ends at ${_timeFmt.format(first.endAt)}$loc',
         ongoing: true,
         onlyAlertOnce: true,
       );
@@ -324,7 +355,7 @@ class NotificationService {
       await _showPersistent(
         id: _persistentEventNagId,
         title: 'Upcoming: ${first.event.title}',
-        body: 'Starts in $mins min (${timeFmt.format(first.startAt)})$loc',
+        body: 'Starts in $mins min (${_timeFmt.format(first.startAt)})$loc',
         ongoing: true,
         onlyAlertOnce: true,
       );
@@ -342,7 +373,7 @@ class NotificationService {
       await _showPersistent(
         id: endId,
         title: 'Event ended: ${occ.event.title}',
-        body: 'Finished at ${timeFmt.format(occ.endAt)}',
+        body: 'Finished at ${_timeFmt.format(occ.endAt)}',
         ongoing: false,
         onlyAlertOnce: false,
       );
@@ -356,7 +387,6 @@ class NotificationService {
     tz.TZDateTime nowTz,
   ) async {
     if (events.isEmpty) return;
-    final timeFmt = DateFormat('h:mm a');
     final upcoming = CalendarLogic.upcomingOccurrences(
       events,
       nowLocal,
@@ -387,7 +417,7 @@ class NotificationService {
           title: 'Upcoming: ${ev.title}',
           body: ev.isAllDay
               ? 'All-day event today$locSuffix'
-              : 'Starts at ${timeFmt.format(occ.startAt)}$locSuffix',
+              : 'Starts at ${_timeFmt.format(occ.startAt)}$locSuffix',
           when: reminderDt,
           ongoing: true,
         );
@@ -400,7 +430,7 @@ class NotificationService {
           await _scheduleZoned(
             id: baseId + 1,
             title: 'Happening now: ${ev.title}',
-            body: 'Ends at ${timeFmt.format(occ.endAt)}$locSuffix',
+            body: 'Ends at ${_timeFmt.format(occ.endAt)}$locSuffix',
             when: startTz,
             ongoing: true,
           );
@@ -412,7 +442,7 @@ class NotificationService {
           await _scheduleZoned(
             id: baseId + 2,
             title: 'Event ended: ${ev.title}',
-            body: 'Finished at ${timeFmt.format(occ.endAt)}',
+            body: 'Finished at ${_timeFmt.format(occ.endAt)}',
             when: endTz,
             ongoing: false,
           );

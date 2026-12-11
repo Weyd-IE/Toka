@@ -25,6 +25,7 @@ class HomeShell extends ConsumerStatefulWidget {
 
 class _HomeShellState extends ConsumerState<HomeShell> {
   int _tabIndex = 0;
+  final Set<int> _visitedTabs = {0};
   bool _requestedNotifPerms = false;
   bool _evictionScheduled = false;
   DateTime? _lastSweepAt;
@@ -33,7 +34,17 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   @override
   void initState() {
     super.initState();
-    _initNotifications();
+    // Defer notification & timezone setup until after the first UI frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _initNotifications();
+    });
+  }
+
+  void _selectTab(int index) {
+    setState(() {
+      _tabIndex = index;
+      _visitedTabs.add(index);
+    });
   }
 
   Future<void> _initNotifications() async {
@@ -91,7 +102,37 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final tasksAsync = ref.watch(tasksStreamProvider);
     final eventsAsync = ref.watch(calendarEventsStreamProvider);
     final updateAsync = ref.watch(updateAvailableProvider);
-    final tickNow = ref.watch(minuteTickProvider).value ?? DateTime.now();
+
+    // Listen to minute ticks without rebuilding the entire HomeShell tree.
+    ref.listen<AsyncValue<DateTime>>(minuteTickProvider, (_, next) {
+      final tickNow = next.value;
+      if (tickNow == null) return;
+      final hh = ref.read(householdStreamProvider).value;
+      final mems = ref.read(membersStreamProvider).value ?? const <Member>[];
+      final tks = ref.read(tasksStreamProvider).value;
+      if (hh == null || hh.deleting || tks == null || mems.isEmpty) return;
+      if (_lastSweepAt != null &&
+          tickNow.difference(_lastSweepAt!).inSeconds < 55) {
+        return;
+      }
+      _lastSweepAt = tickNow;
+      final evs =
+          ref.read(calendarEventsStreamProvider).value ?? const <CalendarEvent>[];
+      final uids = mems.map((m) => m.uid).toList();
+      Future.microtask(() async {
+        await ref.read(taskServiceProvider).runRolloverSweep(
+              household: hh,
+              tasks: tks,
+              allMemberUids: uids,
+            );
+        await NotificationService.instance.refreshPersistentNags(
+          tasks: tks,
+          events: evs,
+          memberUid: widget.myUid,
+          allMemberUids: uids,
+        );
+      });
+    });
 
     final household = householdAsync.value;
     final members = membersAsync.value ?? const <Member>[];
@@ -139,8 +180,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final isAdmin = me?.isAdmin ?? false;
     final allMemberUids = members.map((m) => m.uid).toList();
 
-    // Seamless 1-minute rollover & immediate persistent notification sync
-    // whenever tasks/events change or a minute ticks.
+    // Sync OS scheduled notifications only when task/event data actually changes,
+    // and run an initial rollover sweep once data first arrives.
     if (household != null &&
         !household.deleting &&
         tasksAsync.hasValue &&
@@ -148,15 +189,14 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       final sig =
           '${tasks.map((t) => '${t.id}:${t.status.value}:${t.roundCompletions.length}:${t.completedByUids.length}').join(',')}|'
           '${events.map((e) => '${e.id}:${e.startAt.millisecondsSinceEpoch}:${e.endAt.millisecondsSinceEpoch}:${e.attendance[widget.myUid]?.value}').join(',')}';
-      final dueForPeriodicSweep = _lastSweepAt == null ||
-          tickNow.difference(_lastSweepAt!).inSeconds >= 55;
+      final isInitialSweep = _lastSweepAt == null;
       final dataChanged = sig != _lastNotifSignature;
 
-      if (dueForPeriodicSweep || dataChanged) {
-        _lastSweepAt = tickNow;
+      if (isInitialSweep || dataChanged) {
+        if (isInitialSweep) _lastSweepAt = DateTime.now();
         _lastNotifSignature = sig;
         Future.microtask(() async {
-          if (dueForPeriodicSweep) {
+          if (isInitialSweep) {
             await ref.read(taskServiceProvider).runRolloverSweep(
                   household: household,
                   tasks: tasks,
@@ -308,17 +348,23 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               children: [
                 MyChoresScreen(
                   myUid: widget.myUid,
-                  onOpenCalendar: () => setState(() => _tabIndex = 1),
+                  onOpenCalendar: () => _selectTab(1),
                   onRefresh: _manualRefresh,
                 ),
-                CalendarScreen(
-                  myUid: widget.myUid,
-                  onRefresh: _manualRefresh,
-                ),
-                FamilyBoardScreen(
-                  myUid: widget.myUid,
-                  onRefresh: _manualRefresh,
-                ),
+                if (_visitedTabs.contains(1))
+                  CalendarScreen(
+                    myUid: widget.myUid,
+                    onRefresh: _manualRefresh,
+                  )
+                else
+                  const SizedBox.shrink(),
+                if (_visitedTabs.contains(2))
+                  FamilyBoardScreen(
+                    myUid: widget.myUid,
+                    onRefresh: _manualRefresh,
+                  )
+                else
+                  const SizedBox.shrink(),
               ],
             ),
           ),
@@ -336,7 +382,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ),
           NavigationBar(
             selectedIndex: _tabIndex,
-            onDestinationSelected: (i) => setState(() => _tabIndex = i),
+            onDestinationSelected: _selectTab,
             destinations: const [
               NavigationDestination(
                 icon: Icon(Icons.checklist_rounded),

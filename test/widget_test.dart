@@ -11,6 +11,7 @@ import 'package:toka/models/household.dart';
 import 'package:toka/models/member.dart';
 import 'package:toka/models/unlock_rule.dart';
 import 'package:toka/providers/app_providers.dart';
+import 'package:toka/screens/calendar_screen.dart';
 import 'package:toka/screens/event_editor_modal.dart';
 import 'package:toka/screens/family_board_screen.dart';
 import 'package:toka/screens/home_shell.dart';
@@ -18,6 +19,7 @@ import 'package:toka/screens/onboarding_screen.dart';
 import 'package:toka/screens/task_editor_modal.dart';
 import 'package:toka/services/household_service.dart';
 import 'package:toka/services/task_service.dart';
+import 'package:toka/services/update_check_service.dart';
 import 'package:toka/theme/toka_theme.dart';
 import 'package:toka/widgets/toka_widgets.dart';
 
@@ -98,7 +100,7 @@ void main() {
               .overrideWith((_) => Stream.value(const <ActivityLog>[])),
           unlockRulesStreamProvider
               .overrideWith((_) => Stream.value(const <UnlockRule>[])),
-          updateAvailableProvider.overrideWith((_) => Stream.value(null)),
+          updateAvailableProvider.overrideWith((_) async => null),
           minuteTickProvider.overrideWith((_) => Stream.value(DateTime(2026, 12, 11, 10, 0))),
         ];
 
@@ -167,7 +169,7 @@ void main() {
             .overrideWith((_) => Stream.value(const <ActivityLog>[])),
         unlockRulesStreamProvider
             .overrideWith((_) => Stream.value(const <UnlockRule>[])),
-        updateAvailableProvider.overrideWith((_) => Stream.value(null)),
+        updateAvailableProvider.overrideWith((_) async => null),
         minuteTickProvider.overrideWith((_) => Stream.value(DateTime(2026, 12, 11, 10, 0))),
       ],
     );
@@ -371,7 +373,7 @@ void main() {
               .overrideWith((_) => Stream.value(const <ActivityLog>[])),
           unlockRulesStreamProvider
               .overrideWith((_) => Stream.value(const <UnlockRule>[])),
-          updateAvailableProvider.overrideWith((_) => Stream.value(null)),
+          updateAvailableProvider.overrideWith((_) async => null),
           minuteTickProvider.overrideWith((_) => Stream.value(now)),
         ],
         child: MaterialApp(
@@ -470,7 +472,7 @@ void main() {
               .overrideWith((_) => Stream.value(const <ActivityLog>[])),
           unlockRulesStreamProvider
               .overrideWith((_) => Stream.value(const <UnlockRule>[])),
-          updateAvailableProvider.overrideWith((_) => Stream.value(null)),
+          updateAvailableProvider.overrideWith((_) async => null),
           minuteTickProvider.overrideWith((_) => Stream.value(now)),
         ],
         child: MaterialApp(
@@ -538,5 +540,92 @@ void main() {
     expect(doneTitle.struck, isTrue);
     expect(doneTitle.desaturatedTextColor, TokaColors.inkDesaturated);
     expect(doneTitle.strikeColor, TokaColors.crayonRed);
+  });
+
+  test('UpdateCheckService.checkAvailableUpdate reads appConfig/latest once',
+      () async {
+    final db = FakeFirebaseFirestore();
+    final svc = UpdateCheckService(db: db);
+
+    // No document -> null
+    expect(await svc.checkAvailableUpdate(), isNull);
+
+    // Same version -> null
+    await db.collection('appConfig').doc('latest').set({
+      'versionCode': UpdateCheckService.currentVersionCode,
+      'versionName': '1.0.0',
+      'apkUrl': 'https://example.com/toka.apk',
+    });
+    expect(await svc.checkAvailableUpdate(), isNull);
+
+    // Newer version -> returns AppUpdateInfo
+    await db.collection('appConfig').doc('latest').set({
+      'versionCode': UpdateCheckService.currentVersionCode + 1,
+      'versionName': '1.1.0',
+      'apkUrl': 'https://example.com/toka-1.1.0.apk',
+    });
+    final info = await svc.checkAvailableUpdate();
+    expect(info, isNotNull);
+    expect(info!.versionName, '1.1.0');
+  });
+
+  testWidgets(
+      'HomeShell lazily mounts Calendar and Family tabs only when first visited',
+      (tester) async {
+    const hh = Household(
+      id: 'hh_lazy',
+      name: 'Lazy Home',
+      inviteCode: 'LAZY12',
+      createdBy: 'u1',
+    );
+    const members = [
+      Member(uid: 'u1', username: 'Mom', role: MemberRole.admin),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          taskServiceProvider.overrideWithValue(
+            TaskService(db: FakeFirebaseFirestore()),
+          ),
+          activeHouseholdIdProvider
+              .overrideWith(() => _FixedHouseholdNotifier('hh_lazy')),
+          householdStreamProvider.overrideWith((_) => Stream.value(hh)),
+          myMemberStreamProvider.overrideWith((_) => Stream.value(members[0])),
+          membersStreamProvider.overrideWith((_) => Stream.value(members)),
+          tasksStreamProvider
+              .overrideWith((_) => Stream.value(const <ChoreTask>[])),
+          calendarEventsStreamProvider
+              .overrideWith((_) => Stream.value(const <CalendarEvent>[])),
+          activityLogsStreamProvider
+              .overrideWith((_) => Stream.value(const <ActivityLog>[])),
+          unlockRulesStreamProvider
+              .overrideWith((_) => Stream.value(const <UnlockRule>[])),
+          updateAvailableProvider.overrideWith((_) async => null),
+          minuteTickProvider
+              .overrideWith((_) => Stream.value(DateTime(2026, 12, 11, 10, 0))),
+        ],
+        child: MaterialApp(
+          theme: TokaTheme.light(),
+          home: const HomeShell(key: ValueKey('lazy_tabs'), myUid: 'u1'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Initially only Tab 0 (Chores) is mounted; Calendar & Family are not yet built.
+    expect(find.byType(CalendarScreen, skipOffstage: false), findsNothing);
+    expect(find.byType(FamilyBoardScreen, skipOffstage: false), findsNothing);
+
+    // Visiting Calendar mounts CalendarScreen but still defers FamilyBoardScreen.
+    await tester.tap(find.text('Calendar'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CalendarScreen, skipOffstage: false), findsOneWidget);
+    expect(find.byType(FamilyBoardScreen, skipOffstage: false), findsNothing);
+
+    // Visiting Family mounts FamilyBoardScreen.
+    await tester.tap(find.text('Family'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FamilyBoardScreen, skipOffstage: false), findsOneWidget);
   });
 }

@@ -1,6 +1,10 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'providers/app_providers.dart';
 import 'screens/home_shell.dart';
@@ -13,18 +17,48 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   String? firebaseInitError;
-  try {
-    await Firebase.initializeApp();
-    await BackgroundSyncService.initializeAndSchedule();
-  } catch (e) {
+  String? preloadedHouseholdId;
+  var preloadedHouseholdReady = false;
+
+  // Run Firebase init and SharedPreferences lookup concurrently so the saved
+  // household ID is already available on the first frame.
+  final prefsFuture = SharedPreferences.getInstance()
+      .then((prefs) => prefs.getString('active_household_id'))
+      .catchError((_) => null);
+
+  final firebaseFuture = Firebase.initializeApp().then((_) {
+    // Cap Firestore offline cache to 20 MB so local storage never bloats.
+    FirebaseFirestore.instance.settings = const Settings(
+      persistenceEnabled: true,
+      cacheSizeBytes: 20 * 1024 * 1024,
+    );
+  }).catchError((Object e) {
     firebaseInitError = e.toString();
-  }
+  });
+
+  final results = await Future.wait<Object?>([prefsFuture, firebaseFuture]);
+  preloadedHouseholdId = results[0] as String?;
+  preloadedHouseholdReady = true;
 
   runApp(
     ProviderScope(
+      overrides: [
+        preloadedHouseholdIdProvider.overrideWithValue(preloadedHouseholdId),
+        preloadedHouseholdReadyProvider
+            .overrideWithValue(preloadedHouseholdReady),
+      ],
       child: HouseholdChoresApp(firebaseInitError: firebaseInitError),
     ),
   );
+
+  // Defer WorkManager initialization until after the first UI frame renders.
+  if (firebaseInitError == null) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(
+        BackgroundSyncService.initializeAndSchedule().catchError((_) {}),
+      );
+    });
+  }
 }
 
 class HouseholdChoresApp extends ConsumerWidget {
@@ -56,9 +90,11 @@ class _RootGateState extends ConsumerState<_RootGate> {
   @override
   void initState() {
     super.initState();
-    Future.microtask(
-      () => ref.read(activeHouseholdIdProvider.notifier).loadSaved(),
-    );
+    if (!ref.read(activeHouseholdLoadedProvider)) {
+      Future.microtask(
+        () => ref.read(activeHouseholdIdProvider.notifier).loadSaved(),
+      );
+    }
   }
 
   @override
